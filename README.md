@@ -30,7 +30,7 @@ The hint files are gzip-compressed UTF-8 [JSON Lines](https://jsonlines.org/). T
 | `language` | `de` or `en` |
 | `version` | Release tag the file belongs to |
 | `license` | License of the data |
-| `source` | Origin of the data |
+| `source` | Origin of the data: `Wiktionary via kaikki.org; annotated with Claude Haiku`, followed by `, null levels re-rated with Claude Sonnet` if the second pass was used for this language |
 | `entries` | Number of lines after the header |
 
 Every further line describes one word sense, not one word, so a word can appear several times. Lines are sorted by `word`, `pos`, `key`.
@@ -77,6 +77,7 @@ A sense keeps its key across releases as long as these four values do not change
 ## How the data was made
 
 - The annotations are automatic: Claude Haiku rated each Wiktionary sense and wrote its hint.
+- In a second pass, Claude Sonnet re-rated the senses that Haiku had given level `null`. It can give them a level from 1 to 5 or leave them at `null`, and its hint replaces the old one. It does not touch any other sense.
 - Only words from the wordfreq list with a Zipf frequency of at most 4.6 are covered, with up to 4 senses per entry.
 - About 580 English senses are not annotated and are missing from the English file.
 - The entries have not all been reviewed by a person. Expect wrong levels and inaccurate hints.
@@ -105,7 +106,10 @@ The build needs Python 3 and no other packages. The annotation directory is not 
 <annotate>/<language>/senses.jsonl          the senses to annotate
 <annotate>/<language>/out/NNNN.jsonl        annotations: {"key","level","hint"}
 <annotate>/<language>/out-safe/NNNN.jsonl   optional, used where out/ has no entry
+<annotate>/<language>/out-null/NNNN.jsonl   optional, second pass over the level null senses
 ```
+
+Where a sense appears more than once, the later of these wins: `out-safe/`, `out/`, `out-null/`, `corrections/`. A key may appear only once in `out/` and only once in `out-null/`. Every key in `out-null/` must have level `null` in `out/` or `out-safe/`.
 
 ```sh
 python3 scripts/build.py --input <annotate> --output dist --version v1

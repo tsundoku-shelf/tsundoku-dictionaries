@@ -93,6 +93,52 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(entries["mango"]["hint"], "only safe")
         self.assertEqual(stats["languages"]["de"]["from_out_safe"], 1)
 
+    def test_out_null_precedence(self):
+        self.out("de", [self.annotation("de", "mango", level=None, hint="safe")], "out-safe")
+        self.out("de", [self.annotation("de", "Zebra", level=None),
+                        self.annotation("de", "apple", level=None)])
+        self.out("de", [self.annotation("de", "Zebra", level=2, hint="rerated"),
+                        self.annotation("de", "apple", level=None, hint="still null"),
+                        self.annotation("de", "mango", level=4, hint="from null")], "out-null")
+        self.correct([self.annotation("de", "mango", level=5, hint="corrected")])
+        stats = self.run_build()
+        _, entries = self.entries()
+        self.assertEqual({w: (e["level"], e["hint"]) for w, e in entries.items()},
+                         {"Zebra": (2, "rerated"), "apple": (None, "still null"),
+                          "mango": (5, "corrected")})
+        de = stats["languages"]["de"]
+        self.assertEqual(de["from_out_null"], 3)
+        self.assertEqual(de["null_changed"], {
+            "total": 2, "levels": {"1": 0, "2": 1, "3": 0, "4": 1, "5": 0}})
+
+    def test_out_null_header_source_per_language(self):
+        self.out("de", [self.annotation("de", "Zebra", level=None)])
+        self.out("de", [self.annotation("de", "Zebra", level=None)], "out-null")
+        self.run_build()
+        haiku = "Wiktionary via kaikki.org; annotated with Claude Haiku"
+        self.assertEqual(self.entries("de")[0]["source"],
+                         haiku + ", null levels re-rated with Claude Sonnet")
+        self.assertEqual(self.entries("en")[0]["source"], haiku)
+
+    def test_missing_out_null_directory(self):
+        self.assertFalse((self.anno / "de" / "out-null").exists())
+        de = self.run_build()["languages"]["de"]
+        self.assertEqual((de["from_out_null"], de["null_changed"]["total"]), (0, 0))
+
+    def test_out_null_without_haiku_annotation(self):
+        self.out("de", [self.annotation("de", "mango")], "out-null")
+        self.assert_fails("has no Haiku annotation")
+
+    def test_out_null_for_level_that_is_not_null(self):
+        self.out("de", [self.annotation("de", "Zebra", level=None)], "out-null")
+        self.assert_fails("has level 3, not null")
+
+    def test_duplicate_key_in_out_null(self):
+        self.out("de", [self.annotation("de", "Zebra", level=None)])
+        for name in ("0001.jsonl", "0002.jsonl"):
+            self.out("de", [self.annotation("de", "Zebra")], "out-null", name)
+        self.assert_fails(r"0002\.jsonl:1: duplicate key")
+
     def test_corrections(self):
         self.correct([
             {**self.annotation("de", "Zebra", level=1, hint="fixed"), "word": "Zebra", "reason": "x"},
@@ -121,11 +167,12 @@ class BuildTest(unittest.TestCase):
             ({"key": None}, "missing key"),
         ]
         for fields, message in cases:
-            for directory in ("out", "out-safe"):
+            for directory in ("out", "out-safe", "out-null"):
                 with self.subTest(fields=fields, directory=directory):
                     self.out("en", [self.annotation("en", "Zebra", **fields)], directory)
                     self.assert_fails(message)
                     self.out("en", [self.annotation("en", "Zebra")], directory)
+                    (self.anno / "en" / "out-null" / "0001.jsonl").unlink(missing_ok=True)
 
     def test_missing_level(self):
         self.out("de", [{"key": self.keys["de", "Zebra"], "hint": "x"}])

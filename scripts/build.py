@@ -15,6 +15,7 @@ LEVELS = (1, 2, 3, 4, 5)
 MAX_HINT_BYTES = 60
 LICENSE = "CC BY-SA 4.0"
 SOURCE = "Wiktionary via kaikki.org; annotated with Claude Haiku"
+NULL_PASS_SOURCE = ", null levels re-rated with Claude Sonnet"
 CORRECTIONS_DIR = Path(__file__).resolve().parent.parent / "corrections"
 
 
@@ -92,8 +93,11 @@ def load_senses(path, language):
     return senses
 
 
-def load_annotations(directory, senses, unique):
-    """Read all NNNN.jsonl files of a directory into {key: (level, hint)}."""
+def load_annotations(directory, senses, unique, rerate=None):
+    """Read all NNNN.jsonl files of a directory into {key: (level, hint)}.
+
+    With rerate, every key must be one that has level null in those annotations.
+    """
     annotations = {}
     for path in sorted(directory.glob("*.jsonl")):
         for where, record in read_jsonl(path):
@@ -103,6 +107,12 @@ def load_annotations(directory, senses, unique):
             if unique and key in annotations:
                 raise BuildError(f"{where}: duplicate key {key}")
             check_annotation(where, record)
+            if rerate is not None:
+                if key not in rerate:
+                    raise BuildError(f"{where}: key {key} has no Haiku annotation")
+                if rerate[key][0] is not None:
+                    raise BuildError(
+                        f"{where}: key {key} has level {rerate[key][0]}, not null")
             annotations[key] = (record["level"], record["hint"])
     return annotations
 
@@ -143,6 +153,12 @@ def build_language(language, input_dir, corrections_dir):
     primary = load_annotations(base / "out", senses, unique=True)
     annotations = {**safe, **primary}
     from_safe = len(annotations) - len(primary)
+    rerated = load_annotations(base / "out-null", senses, unique=True, rerate=annotations)
+    annotations.update(rerated)
+    null_changed = {str(level): 0 for level in LEVELS}
+    for level, _ in rerated.values():
+        if level is not None:
+            null_changed[str(level)] += 1
     replaced, dropped = apply_corrections(
         corrections_dir / f"{language}.jsonl", senses, annotations)
 
@@ -163,6 +179,8 @@ def build_language(language, input_dir, corrections_dir):
         "missing": len(senses) - len(entries),
         "coverage": round(len(entries) / len(senses), 6),
         "from_out_safe": from_safe,
+        "from_out_null": len(rerated),
+        "null_changed": {"total": sum(null_changed.values()), "levels": null_changed},
         "corrections_applied": replaced,
         "corrections_dropped": dropped,
         "levels": levels,
@@ -174,9 +192,9 @@ def dump(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def write_hints(path, language, version, entries):
+def write_hints(path, language, version, source, entries):
     header = {"format": 1, "language": language, "version": version,
-              "license": LICENSE, "source": SOURCE, "entries": len(entries)}
+              "license": LICENSE, "source": source, "entries": len(entries)}
     with open(path, "wb") as raw:
         # Empty filename and mtime 0 keep the gzip header free of build details.
         with gzip.GzipFile(filename="", mode="wb", compresslevel=9,
@@ -199,7 +217,9 @@ def build(input_dir, output_dir, version, corrections_dir=CORRECTIONS_DIR):
     names = []
     for language in LANGUAGES:
         names.append(f"hints-{language}.jsonl.gz")
-        write_hints(output_dir / names[-1], language, version, built[language][0])
+        entries, language_stats = built[language]
+        source = SOURCE + (NULL_PASS_SOURCE if language_stats["from_out_null"] else "")
+        write_hints(output_dir / names[-1], language, version, source, entries)
     names.append("stats.json")
     (output_dir / names[-1]).write_bytes(
         (json.dumps(stats, indent=2) + "\n").encode("utf-8"))
@@ -226,6 +246,9 @@ def main(argv=None):
               f"({s['coverage']:.2%}), {s['missing']} without entry, "
               f"{s['from_out_safe']} from out-safe, "
               f"{s['corrections_applied']} corrected, {s['corrections_dropped']} dropped")
+        changed = s["null_changed"]
+        print(f"    out-null: {s['from_out_null']} read, {changed['total']} changed from null ("
+              + ", ".join(f"{k}={v}" for k, v in changed["levels"].items()) + ")")
         print("    levels: " + ", ".join(f"{k}={v}" for k, v in s["levels"].items()))
     return 0
 
