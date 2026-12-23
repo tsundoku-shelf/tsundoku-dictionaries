@@ -153,7 +153,9 @@ def build_language(language, input_dir, corrections_dir):
     primary = load_annotations(base / "out", senses, unique=True)
     annotations = {**safe, **primary}
     from_safe = len(annotations) - len(primary)
-    rerated = load_annotations(base / "out-null", senses, unique=True, rerate=annotations)
+    # A sense can be null in out-safe/ and rated in out/; the second pass may have read either.
+    nulls = {**annotations, **{key: value for key, value in safe.items() if value[0] is None}}
+    rerated = load_annotations(base / "out-null", senses, unique=True, rerate=nulls)
     annotations.update(rerated)
     null_changed = {str(level): 0 for level in LEVELS}
     for level, _ in rerated.values():
